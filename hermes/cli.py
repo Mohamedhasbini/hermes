@@ -138,6 +138,8 @@ class HermesCLI:
                 self.console.print(f"[dim]{preview}[/]")
             elif event.kind == "skill_created":
                 self.console.print(f"\n[green]learned a new skill:[/] {event.tool_name}")
+            elif event.kind == "error":
+                self.console.print(f"\n[red]{event.text}[/]")
             elif event.kind == "done":
                 self.console.print()
 

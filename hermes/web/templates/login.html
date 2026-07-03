@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>hermes -- log in</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="login-body">
+  <form class="login-card" method="post" action="{{ url_for('login') }}">
+    <h1>hermes</h1>
+    {% if error %}<p class="login-error">{{ error }}</p>{% endif %}
+    <input type="password" name="password" placeholder="password" autofocus required>
+    <button type="submit">enter</button>
+  </form>
+</body>
+</html>

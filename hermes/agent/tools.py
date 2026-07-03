@@ -45,11 +45,21 @@ def _resolve_in_workspace(workspace: Path, raw_path: str) -> Path:
 class ToolRegistry:
     """Owns tool dependencies (workspace, memory, skills) and dispatches calls."""
 
-    def __init__(self, workspace: Path, memory: MemoryStore, skills: SkillManager, session_id: int):
+    def __init__(
+        self,
+        workspace: Path,
+        memory: MemoryStore,
+        skills: SkillManager,
+        session_id: int,
+        enable_shell: bool = True,
+        enable_write: bool = True,
+    ):
         self.workspace = workspace
         self.memory = memory
         self.skills = skills
         self.session_id = session_id
+        self.enable_shell = enable_shell
+        self.enable_write = enable_write
         self._tools: dict[str, Tool] = {}
         self._register_builtins()
 
@@ -68,21 +78,22 @@ class ToolRegistry:
     # -- handlers -----------------------------------------------------
 
     def _register_builtins(self) -> None:
-        self._register(
-            ToolSpec(
-                name="run_bash",
-                description=(
-                    "Execute a shell command in the workspace directory and return its "
-                    "combined stdout/stderr and exit code."
+        if self.enable_shell:
+            self._register(
+                ToolSpec(
+                    name="run_bash",
+                    description=(
+                        "Execute a shell command in the workspace directory and return its "
+                        "combined stdout/stderr and exit code."
+                    ),
+                    input_schema={
+                        "type": "object",
+                        "properties": {"command": {"type": "string"}},
+                        "required": ["command"],
+                    },
                 ),
-                input_schema={
-                    "type": "object",
-                    "properties": {"command": {"type": "string"}},
-                    "required": ["command"],
-                },
-            ),
-            self._run_bash,
-        )
+                self._run_bash,
+            )
         self._register(
             ToolSpec(
                 name="read_file",
@@ -95,24 +106,25 @@ class ToolRegistry:
             ),
             self._read_file,
         )
-        self._register(
-            ToolSpec(
-                name="write_file",
-                description=(
-                    "Write (overwriting) a UTF-8 text file, relative to the workspace root. "
-                    "Parent directories are created as needed."
-                ),
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string"},
-                        "content": {"type": "string"},
+        if self.enable_write:
+            self._register(
+                ToolSpec(
+                    name="write_file",
+                    description=(
+                        "Write (overwriting) a UTF-8 text file, relative to the workspace root. "
+                        "Parent directories are created as needed."
+                    ),
+                    input_schema={
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "content": {"type": "string"},
+                        },
+                        "required": ["path", "content"],
                     },
-                    "required": ["path", "content"],
-                },
-            ),
-            self._write_file,
-        )
+                ),
+                self._write_file,
+            )
         self._register(
             ToolSpec(
                 name="list_dir",

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>hermes</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-name">hermes</span>
+        <span class="brand-meta">{{ provider }}:{{ model }}</span>
+      </div>
+      <button id="new-session-btn" class="btn-block">+ new session</button>
+      <h2 class="panel-title">sessions</h2>
+      <div id="session-list" class="scroll-list"></div>
+      <form action="/logout" method="post" class="logout-form">
+        <button type="submit" class="btn-link">log out</button>
+      </form>
+    </aside>
+
+    <main class="chat">
+      <div id="transcript" class="transcript"></div>
+      <form id="chat-form" class="chat-form">
+        <textarea id="chat-input" placeholder="message hermes..." rows="2" autofocus></textarea>
+        <button type="submit">send</button>
+      </form>
+    </main>
+
+    <aside class="right-panel">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="skills">skills</button>
+        <button class="tab-btn" data-tab="memory">memory</button>
+      </div>
+
+      <div id="tab-skills" class="tab-pane active">
+        <div id="skills-list" class="scroll-list"></div>
+      </div>
+
+      <div id="tab-memory" class="tab-pane">
+        <form id="memory-search-form" class="memory-search-form">
+          <input id="memory-query" type="text" placeholder="search past sessions...">
+        </form>
+        <div id="memory-results" class="scroll-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

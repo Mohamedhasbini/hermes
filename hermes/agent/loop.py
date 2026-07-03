@@ -22,7 +22,7 @@ SKILL_SUGGESTION_THRESHOLD = 3  # tool calls in one turn before offering to save
 
 @dataclass
 class TurnEvent:
-    kind: Literal["text", "tool_call", "tool_result", "skill_created", "done"]
+    kind: Literal["text", "tool_call", "tool_result", "skill_created", "error", "done"]
     text: str | None = None
     tool_name: str | None = None
     tool_args: dict | None = None
@@ -58,17 +58,25 @@ class AgentLoop:
 
         tool_call_count = 0
         hit_iteration_limit = True
+        provider_failed = False
 
         for _ in range(MAX_TOOL_ITERATIONS):
             assistant_text_parts: list[str] = []
             tool_calls: list[ToolCall] = []
 
-            for chunk in self.provider.stream(self.system_prompt, self.history, self.tools.specs()):
-                if chunk.kind == "text_delta" and chunk.text:
-                    assistant_text_parts.append(chunk.text)
-                    yield TurnEvent(kind="text", text=chunk.text)
-                elif chunk.kind == "tool_call" and chunk.tool_call:
-                    tool_calls.append(chunk.tool_call)
+            try:
+                for chunk in self.provider.stream(
+                    self.system_prompt, self.history, self.tools.specs()
+                ):
+                    if chunk.kind == "text_delta" and chunk.text:
+                        assistant_text_parts.append(chunk.text)
+                        yield TurnEvent(kind="text", text=chunk.text)
+                    elif chunk.kind == "tool_call" and chunk.tool_call:
+                        tool_calls.append(chunk.tool_call)
+            except Exception as exc:  # network/auth/rate-limit errors must not crash the loop
+                yield TurnEvent(kind="error", text=f"provider error: {exc}")
+                provider_failed = True
+                break
 
             assistant_text = "".join(assistant_text_parts)
             self.history.append(
@@ -107,22 +115,32 @@ class AgentLoop:
 
             self.history.append(Message(role="tool", tool_results=tool_results))
 
+        if provider_failed:
+            hit_iteration_limit = False
+
         if hit_iteration_limit:
             yield TurnEvent(
                 kind="text",
                 text="\n[hermes] stopped after hitting the tool-call limit for this turn.\n",
             )
 
-        if tool_call_count >= SKILL_SUGGESTION_THRESHOLD:
-            name = curator.propose_skill(
-                self.provider, self.skills, self._turn_log, self.session_id
-            )
+        if not provider_failed and tool_call_count >= SKILL_SUGGESTION_THRESHOLD:
+            try:
+                name = curator.propose_skill(
+                    self.provider, self.skills, self._turn_log, self.session_id
+                )
+            except Exception:
+                name = None
             if name:
                 yield TurnEvent(kind="skill_created", tool_name=name)
 
         yield TurnEvent(kind="done")
 
     def close_session(self) -> None:
-        if self._turn_log:
+        if not self._turn_log:
+            return
+        try:
             summary = curator.summarize_session(self.provider, self._turn_log)
-            self.memory.set_session_summary(self.session_id, summary)
+        except Exception:
+            return
+        self.memory.set_session_summary(self.session_id, summary)

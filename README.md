@@ -27,6 +27,10 @@ built clean and working end to end.
 - **CLI.** A REPL with slash commands for the above (`/skills`, `/memory`,
   `/learn`, `/new`, `/model`), multiline input and history via
   `prompt_toolkit`, colored streaming output via `rich`.
+- **Web dashboard.** A password-gated Flask app (`hermes/web/`) exposing the
+  same AgentLoop through a browser: a chat panel with streaming responses
+  and inline tool-call/tool-result rendering, a skills browser, a memory
+  search panel, and session history -- deployable to Railway.
 
 ## Architecture
 
@@ -60,6 +64,15 @@ hermes/
     curator.py                # after a complex turn: summarize_session(),
                                # propose_skill() (asks the model to author a skill,
                                # parses the response, saves or refines it)
+
+  web/
+    state.py                  # AppState: one provider/memory/skills + a pool of
+                               # live AgentLoops keyed by browser session id
+    app.py                    # create_app(): password gate, chat/skills/memory/
+                               # session JSON+NDJSON APIs
+    templates/, static/       # login page + single-page dashboard (vanilla JS)
+
+wsgi.py                        # gunicorn entry point: `gunicorn wsgi:app`
 ```
 
 ### The agent loop, concretely
@@ -118,6 +131,9 @@ hermes
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `OPENROUTER_API_KEY` | only the one matching `HERMES_PROVIDER` is required |
 | `HERMES_HOME` | where memory.sqlite3 and skills/ live (default `~/.hermes`) |
 | `HERMES_WORKSPACE` | root directory the file/bash tools are confined to (default: cwd) |
+| `FLASK_SECRET_KEY` | web dashboard only; required, no default |
+| `HERMES_WEB_PASSWORD` | web dashboard only; required unless `HERMES_WEB_ALLOW_NO_AUTH=true` |
+| `HERMES_WEB_ENABLE_SHELL` / `HERMES_WEB_ENABLE_WRITE` | web dashboard only; default `false` each |
 
 ## Usage
 
@@ -138,6 +154,53 @@ hermes> /memory railway
 session 1 [assistant] [...deploy the app with `railway up`...]
 ```
 
+## Web dashboard
+
+Run it locally:
+
+```bash
+pip install -e .
+export FLASK_SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
+export HERMES_WEB_PASSWORD=pick-something-strong
+flask --app wsgi:app run
+```
+
+Open `http://localhost:5000`, log in with `HERMES_WEB_PASSWORD`. The chat
+panel streams the same `AgentLoop` the CLI uses; the right panel has live
+`/api/skills` and `/api/memory/search` views, the left sidebar lists past
+sessions (click one to view its transcript read-only) and starts new ones.
+
+By default the web surface runs with `run_bash` and `write_file` **disabled**
+regardless of the CLI's tool set -- see Safety notes below for why, and how
+to opt back in with `HERMES_WEB_ENABLE_SHELL` / `HERMES_WEB_ENABLE_WRITE`.
+
+### Deploying to Railway
+
+```bash
+railway init          # or `railway link` to an existing project
+railway volume create -m /data       # persistent disk for memory.sqlite3 + skills
+railway variables set \
+  HERMES_PROVIDER=anthropic \
+  HERMES_MODEL=claude-sonnet-5 \
+  ANTHROPIC_API_KEY=sk-ant-... \
+  FLASK_SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))") \
+  HERMES_WEB_PASSWORD=pick-something-strong \
+  HERMES_HOME=/data \
+  HERMES_WORKSPACE=/data/workspace
+railway up
+```
+
+`Procfile` / `railway.json` run `gunicorn wsgi:app` with **one worker,
+multiple threads** (`--workers 1 --threads 4`) -- deliberately, since the
+loop pool (`hermes/web/state.py`) and the in-process login-attempt
+throttle are plain Python dicts, not shared across worker *processes*.
+Don't raise `--workers` without moving that state into something external
+(Redis, a database row, etc.).
+
+Mount the volume at `HERMES_HOME` (`/data` above) or memory and skills
+reset on every redeploy. Point `HERMES_WORKSPACE` at an empty directory on
+that same volume, not the app's own source checkout -- see Safety notes.
+
 ## Safety notes
 
 `run_bash` executes arbitrary shell commands with the permissions of
@@ -150,6 +213,30 @@ point `HERMES_WORKSPACE` at anything you wouldn't hand a junior engineer
 unsupervised shell access to, and don't wire this up to an untrusted input
 source without adding a real sandbox first.
 
+**The web dashboard raises the stakes on this**, since it's a chat UI
+reachable from the internet rather than a terminal only you can type into.
+Mitigations already in place:
+
+- `run_bash` and `write_file` are **excluded from the tool list entirely**
+  on the web surface by default (`HERMES_WEB_ENABLE_SHELL` /
+  `HERMES_WEB_ENABLE_WRITE`, both default `false`) -- the model never even
+  sees them as available tools.
+- The whole app is behind a single shared password
+  (`HERMES_WEB_PASSWORD`), checked with a constant-time comparison, with a
+  simple in-memory lockout after 5 failed attempts from one IP in 5
+  minutes. `FLASK_SECRET_KEY` is mandatory; the app refuses to start
+  without it.
+- `create_app()` refuses to start at all if `HERMES_WEB_PASSWORD` is unset,
+  unless you explicitly set `HERMES_WEB_ALLOW_NO_AUTH=true` (local/trusted
+  networks only -- never on a public deployment).
+
+Even with the gate up: point `HERMES_WORKSPACE` at an empty, disposable
+directory when running the web app, not the repo checkout itself, so
+`read_file`/`list_dir` have nothing sensitive to expose if the password
+ever leaks. This is a personal single-user tool, not a hardened multi-tenant
+service -- don't share the password with anyone you wouldn't hand your API
+key to directly.
+
 ## Testing
 
 ```bash
@@ -159,11 +246,14 @@ pytest
 
 Covers the memory store (session/message roundtrip, FTS5 search including
 special-character queries, session summaries), the skill manager (create,
-duplicate rejection, use-count/version bumps, search), and the tool registry
+duplicate rejection, use-count/version bumps, search), the tool registry
 (file I/O, workspace path-traversal rejection, bash execution, skill
-create/list/use) -- all without needing a live API key. The provider and
-agent-loop layers are exercised by the smoke-tested CLI but have no
-API-key-free unit coverage yet, since they require a live model.
+create/list/use), and the web app (auth gate on `/` and `/api/*`, login
+success/failure, fail-closed startup when `FLASK_SECRET_KEY` or
+`HERMES_WEB_PASSWORD` is missing) -- all without needing a live API key.
+The provider and agent-loop streaming/tool-calling paths are exercised by
+manual smoke testing (CLI and web dashboard) but have no API-key-free unit
+coverage yet, since they require a live model.
 
 ## What's deliberately out of scope (vs. upstream Hermes)
 

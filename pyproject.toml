@@ -1,0 +1,28 @@
+[project]
+name = "hermes-agent-mvp"
+version = "0.1.0"
+description = "Hermes: a self-improving AI agent with persistent memory and a skill-learning loop"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "anthropic>=0.40.0",
+    "openai>=1.50.0",
+    "rich>=13.7.0",
+    "prompt_toolkit>=3.0.43",
+    "python-dotenv>=1.0.1",
+    "pyyaml>=6.0.1",
+]
+
+[project.scripts]
+hermes = "hermes.__main__:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["hermes*"]
